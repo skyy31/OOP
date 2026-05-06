@@ -16,7 +16,7 @@ public class UserDetailService implements UserDetailsService {
     private final UserRepository userRepository;
     @Override
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        var user = Optional.ofNullable(userRepository.findByEmail(email))
+        var user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new EntityNotFoundException("User not found!"));
 
         return UserDetail.buildUserDetails(user);

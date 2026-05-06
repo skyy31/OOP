@@ -1,11 +1,13 @@
 package com.backend.demo.service.auth;
 
+import com.backend.demo.dto.AuthResponse;
 import com.backend.demo.dto.ChangePasswordRequest;
 import com.backend.demo.dto.LoginRequest;
 import com.backend.demo.dto.RegisterRequest;
 import com.backend.demo.dto.ResponseData;
 import com.backend.demo.model.Role;
 import com.backend.demo.model.User;
+import com.backend.demo.repository.RoleRepository;
 import com.backend.demo.repository.UserRepository;
 import com.backend.demo.security.jwt.JwtUtils;
 import com.backend.demo.security.user.UserDetailService;
@@ -36,6 +38,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
+import lombok.extern.slf4j.Slf4j;
+
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -45,6 +49,7 @@ public class AuthService implements IAuthService {
     private final UserDetailService userDetailsService;
     private final AuthenticationManager authenticationManager;
     private final UserRepository userRepository;
+    private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
     private final SecurityUtils securityUtils;
 
@@ -53,23 +58,19 @@ public class AuthService implements IAuthService {
 
     @Override
     @Transactional
-    public ResponseEntity<ResponseData> register(RegisterRequest request) {
-        ResponseData response = new ResponseData();
-
+    public ResponseEntity<AuthResponse> register(RegisterRequest request) {
         try {
             log.info("Register attempt for email={}", request.getEmail());
 
             if (!request.getPassword().equals(request.getConfirmPassword())) {
-                response.setStatus(false);
-                response.getMessage().add("Password dan confirm password tidak sama");
-                return ResponseEntity.badRequest().body(response);
+                log.warn("Password mismatch for registration email={}", request.getEmail());
+                return ResponseEntity.badRequest().body(new AuthResponse());
             }
 
-            User existingUser = userRepository.findByEmail(request.getEmail());
+            User existingUser = userRepository.findByEmail(request.getEmail()).orElse(null);
             if (existingUser != null) {
-                response.setStatus(false);
-                response.getMessage().add("Email sudah terdaftar");
-                return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+                log.warn("Email already registered: {}", request.getEmail());
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(new AuthResponse());
             }
 
             String encodedPassword = passwordEncoder.encode(request.getPassword());
@@ -77,33 +78,30 @@ public class AuthService implements IAuthService {
             User user = new User();
             user.setEmail(request.getEmail());
             user.setPassword(encodedPassword);
+            user.setRole("ROLE_USER");
 
-            Role roleUser = new Role("ROLE_USER");
+            Role roleUser = roleRepository.findByName("ROLE_USER")
+                    .orElseGet(() -> roleRepository.save(new Role("ROLE_USER")));
             user.getRoles().add(roleUser);
 
             userRepository.save(user);
 
             log.info("User registered successfully: {}", request.getEmail());
 
-            response.setStatus(true);
-            response.getMessage().add("Registrasi berhasil");
+            AuthResponse authResponse = new AuthResponse();
+            authResponse.setUser(new AuthResponse.UserDto(user.getId().toString(), user.getEmail(), user.getEmail().split("@")[0]));
+            authResponse.setToken(""); // Empty token for register response
 
-            return ResponseEntity.ok(response);
+            return ResponseEntity.ok(authResponse);
 
         } catch (Exception e) {
             log.error("Error during registration", e);
-
-            response.setStatus(false);
-            response.getMessage().add("Error: " + e.getMessage());
-
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(response);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(new AuthResponse());
         }
     }
 
     @Override
-    public ResponseEntity<ResponseData> authenticateUser(LoginRequest request, HttpServletResponse response) {
-        ResponseData responseData = new ResponseData();
-
+    public ResponseEntity<AuthResponse> authenticateUser(LoginRequest request, HttpServletResponse response) {
         try {
             log.info("Login attempt for email={}", request.getEmail());
 
@@ -113,53 +111,37 @@ public class AuthService implements IAuthService {
 
             log.info("User authenticated successfully: {}", request.getEmail());
 
-            User user = userRepository.findByEmail(request.getEmail());
-            if(Objects.isNull(user)){
-                throw new UsernameNotFoundException("User not found");
-            }
-
-
-            userRepository.save(user);
+            String email = request.getEmail();
+            User user = userRepository.findByEmail(email)
+                    .orElseThrow(() -> new UsernameNotFoundException("User not found"));
 
             String accessToken = jwtUtils.generateAccessTokenForUser(authentication);
-            String refreshToken = jwtUtils.generateRefreshToken(request.getEmail());
+            String refreshToken = jwtUtils.generateRefreshToken(email);
 
             cookieUtils.addRefreshTokenCookie(response, refreshToken, refreshTokenExpirationTime);
-            log.debug("Refresh token set in cookie for user={}", request.getEmail());
+            log.debug("Refresh token set in cookie for user={}", email);
 
-            Map<String, String> token = new HashMap<>();
-            token.put("accessToken", accessToken);
+            AuthResponse authResponse = new AuthResponse();
+            authResponse.setToken(accessToken);
+            authResponse.setUser(new AuthResponse.UserDto(user.getId().toString(), user.getEmail(), user.getEmail().split("@")[0]));
 
-            responseData.setStatus(true);
-            responseData.getMessage().add("Login successful");
-            responseData.setPayload(token);
-
-            return ResponseEntity.ok(responseData);
+            return ResponseEntity.ok(authResponse);
 
         } catch (BadCredentialsException e) {
             log.warn("Invalid login attempt for email={}", request.getEmail());
-            responseData.setStatus(false);
-            responseData.getMessage().add("Invalid email or password");
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(responseData);
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new AuthResponse());
 
         } catch (UsernameNotFoundException e) {
             log.warn("Login failed: user not found email={}", request.getEmail());
-
-            responseData.setStatus(false);
-            responseData.getMessage().add("User not found");
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(responseData);
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new AuthResponse());
 
         } catch (InternalAuthenticationServiceException e) {
             log.error("Auth service exception during login for email={}", request.getEmail(), e);
-            responseData.setStatus(false);
-            responseData.getMessage().add("Authentication service error: " + e.getMessage());
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(responseData);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(new AuthResponse());
 
         } catch (Exception e) {
             log.error("Unexpected error during authentication for email={}", request.getEmail(), e);
-            responseData.setStatus(false);
-            responseData.getMessage().add("Authentication failed: " + e.getMessage());
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(responseData);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(new AuthResponse());
         }
     }
 
@@ -279,7 +261,7 @@ public class AuthService implements IAuthService {
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(responseData);
             }
 
-            User user = userRepository.findByEmail(email);
+            User user = userRepository.findByEmail(email).orElse(null);
             if (user == null) {
                 log.error("User not found in database: {}", email);
 

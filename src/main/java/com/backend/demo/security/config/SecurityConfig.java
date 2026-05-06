@@ -68,17 +68,9 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-        List<String> SECURED_URLS = List.of(
-                API + "/auth/logout",
-                API + "/users/**",
-                API + "/books/**"
-        );
-
         List<String> PUBLIC_URLS = List.of(
                 API + "/auth/**",
-                API + "/auth/login",
-                API + "/auth/register",
-                API + "/auth/refresh-token"
+                "/api/v1/auth/test"
         );
 
         http.csrf(AbstractHttpConfigurer::disable)
@@ -86,9 +78,9 @@ public class SecurityConfig {
                 .exceptionHandling(exception -> exception.authenticationEntryPoint(jwtEntryPoint))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/api/v1/auth/test").permitAll()
                         .requestMatchers(PUBLIC_URLS.toArray(String[]::new)).permitAll()
-                        .requestMatchers(SECURED_URLS.toArray(String[]::new)).authenticated()
-                        .anyRequest().permitAll());
+                        .anyRequest().authenticated());
 
 
         http.authenticationProvider(authenticationProvider());
@@ -99,7 +91,7 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOriginPatterns(List.of("http://localhost:*", "http://localhost:5173/","http://192.168.1.12:5173"));
+        configuration.setAllowedOrigins(List.of("http://localhost:5173", "http://localhost:8082", "http://192.168.1.12:5173", "http://localhost:8081"));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);
@@ -116,7 +108,7 @@ public class SecurityConfig {
             @Override
             public void addCorsMappings(@NonNull CorsRegistry registry) {
                 registry.addMapping("/**")
-                        .allowedOriginPatterns("http://localhost:*")
+                        .allowedOrigins("http://localhost:5173", "http://localhost:8082", "http://192.168.1.12:5173", "http://localhost:8081")
                         .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                         .allowedHeaders("*")
                         .allowCredentials(true);

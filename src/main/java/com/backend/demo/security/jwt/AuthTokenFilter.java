@@ -33,7 +33,7 @@ public class AuthTokenFilter extends OncePerRequestFilter {
                                     @NonNull FilterChain filterChain) throws ServletException, IOException {
         String path = request.getRequestURI();
         // Skip JWT validation for public paths
-        if (path.startsWith("/api/v1/auth") && !path.equals("/api/v1/auth/logout")) {
+        if (path.startsWith("/api/v1/auth") || path.equals("/api/v1/auth/test")) {
             filterChain.doFilter(request, response);
             return;
         }
